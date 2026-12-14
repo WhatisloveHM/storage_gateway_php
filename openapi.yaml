@@ -1,0 +1,389 @@
+openapi: 3.0.3
+info:
+  title: Storage Gateway API
+  version: 1.0.0
+  description: Multi-tenant file storage API for internal PHP services.
+servers:
+  - url: http://localhost:8011
+components:
+  securitySchemes:
+    InternalToken:
+      type: apiKey
+      in: header
+      name: X-Internal-Token
+      description: Optional security scheme; enforced only when StorageGateway.InternalToken is configured.
+  parameters:
+    FileId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^[a-f0-9]{32}$'
+      example: cd0c0af653be021e8b425ba3c6562ce2
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: Optional replay protection for uploads; printable ASCII, 1 to 128 characters.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+        pattern: '^[ -~]{1,128}$'
+  schemas:
+    Problem:
+      type: object
+      required: [type, title, status, detail, instance, code, requestId]
+      properties:
+        type: {type: string, example: about:blank}
+        title: {type: string, example: Bad Request}
+        status: {type: integer, example: 400}
+        detail: {type: string, example: Invalid input}
+        instance: {type: string, example: /api/v1/files}
+        code:
+          type: string
+          example: invalid_input
+          enum: [invalid_input, unauthorized, not_found, conflict, idempotency_conflict, payload_too_large, unsupported_media_type, storage_error, tenant_misconfigured, internal_error, method_not_allowed]
+        requestId: {type: string, example: 01JEXAMPLEREQUESTID000000000}
+        errors:
+          type: object
+          additionalProperties:
+            type: string
+          example: {category: "Category must be one of: image, document, invoice, other"}
+    ObjectRecord:
+      type: object
+      required: [bucket, key, contentType, sizeBytes]
+      properties:
+        bucket: {type: string, example: storage-gateway}
+        key: {type: string, example: tenants/demo-shared/images/o/2026/12/cd0c0af653be021e8b425ba3c6562ce2.png}
+        contentType: {type: string, example: image/png}
+        sizeBytes: {type: integer, example: 37780}
+    Variant:
+      type: object
+      required: [variant, bucket, key, contentType, sizeBytes, width, height]
+      properties:
+        variant: {type: string, example: w200_h200_fit-cover.webp}
+        bucket: {type: string, example: storage-gateway}
+        key: {type: string, example: tenants/demo-shared/images/v/2026/12/cd0c0af653be021e8b425ba3c6562ce2/w200_h200_fit-cover.webp}
+        contentType: {type: string, example: image/webp}
+        sizeBytes: {type: integer, example: 8124}
+        width: {type: integer, example: 200}
+        height: {type: integer, example: 200}
+    UploadResponse:
+      type: object
+      required: [id, tenantId, category, visibility, title, createdAtUtc, original, variants]
+      properties:
+        id: {type: string, pattern: '^[a-f0-9]{32}$', example: cd0c0af653be021e8b425ba3c6562ce2}
+        tenantId: {type: string, example: demo-shared}
+        category: {type: string, enum: [image, document, invoice, other], example: image}
+        visibility: {type: string, enum: [public, tenant_private, user_private], example: public}
+        title: {type: string, nullable: true, example: Smoke image}
+        createdAtUtc: {type: string, format: date-time, example: '2026-12-12T01:00:45Z'}
+        original: {$ref: '#/components/schemas/ObjectRecord'}
+        variants:
+          type: array
+          items: {$ref: '#/components/schemas/Variant'}
+    UrlResponse:
+      type: object
+      required: [url, kind]
+      properties:
+        url: {type: string, example: http://localhost:8333/storage-gateway/tenants/demo-shared/images/o/2026/12/cd0c0af653be021e8b425ba3c6562ce2.png}
+        kind: {type: string, enum: [cdn, presigned], example: presigned}
+        expiresAtUtc: {type: string, nullable: true, format: date-time, example: '2026-12-12T02:00:45Z'}
+    Reference:
+      type: object
+      required: [tenantId, sourceSystem, entityType, entityId, fileId]
+      properties:
+        tenantId: {type: string, example: demo-shared}
+        sourceSystem: {type: string, example: orders}
+        entityType: {type: string, example: order}
+        entityId: {type: string, example: smoke-1}
+        fileId: {type: string, example: cd0c0af653be021e8b425ba3c6562ce2}
+  responses:
+    Problem400:
+      description: Invalid input
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          example: {type: about:blank, title: Bad Request, status: 400, detail: Invalid input, instance: /api/v1/files, code: invalid_input, requestId: 01JEXAMPLEREQUESTID000000000, errors: {category: "Category must be one of: image, document, invoice, other"}}
+    Problem401:
+      description: Missing or incorrect internal token
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          example: {type: about:blank, title: Unauthorized, status: 401, detail: Unauthorized, instance: /api/v1/files, code: unauthorized, requestId: 01JEXAMPLEREQUESTID000000000}
+    Problem404:
+      description: File or route not found
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          example: {type: about:blank, title: Not Found, status: 404, detail: File not found, instance: /api/v1/files/0123456789abcdef0123456789abcdef/url, code: not_found, requestId: 01JEXAMPLEREQUESTID000000000}
+    Problem409:
+      description: File is referenced or an idempotency key was reused with a different request
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          examples:
+            FileReferenced:
+              value: {type: about:blank, title: Conflict, status: 409, detail: file is still referenced (1), instance: /api/v1/files/cd0c0af653be021e8b425ba3c6562ce2, code: conflict, requestId: 01JEXAMPLEREQUESTID000000000}
+            IdempotencyConflict:
+              value: {type: about:blank, title: Conflict, status: 409, detail: Idempotency key was already used with a different request, instance: /api/v1/files, code: idempotency_conflict, requestId: 01JEXAMPLEREQUESTID000000000}
+    Problem413:
+      description: Upload or request payload too large
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          example: {type: about:blank, title: Payload Too Large, status: 413, detail: Upload exceeds the maximum allowed size, instance: /api/v1/files, code: payload_too_large, requestId: 01JEXAMPLEREQUESTID000000000}
+    Problem415:
+      description: Unsupported content or image format
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          example: {type: about:blank, title: Unsupported Media Type, status: 415, detail: Unsupported media type, instance: /api/v1/files, code: unsupported_media_type, requestId: 01JEXAMPLEREQUESTID000000000}
+    Problem502:
+      description: Object storage operation failed
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          example: {type: about:blank, title: Bad Gateway, status: 502, detail: Storage operation failed, instance: /api/v1/files, code: storage_error, requestId: 01JEXAMPLEREQUESTID000000000}
+    Problem500:
+      description: Internal server or tenant configuration failure
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          examples:
+            InternalError:
+              value: {type: about:blank, title: Internal Server Error, status: 500, detail: An internal server error occurred, instance: /api/v1/files, code: internal_error, requestId: 01JEXAMPLEREQUESTID000000000}
+            TenantMisconfigured:
+              value: {type: about:blank, title: Internal Server Error, status: 500, detail: Tenant storage is misconfigured, instance: /api/v1/files, code: tenant_misconfigured, requestId: 01JEXAMPLEREQUESTID000000000}
+    Problem405:
+      description: HTTP method not allowed
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          example: {type: about:blank, title: Method Not Allowed, status: 405, detail: Method not allowed, instance: /api/v1/files, code: method_not_allowed, requestId: 01JEXAMPLEREQUESTID000000000}
+security:
+  - InternalToken: []
+paths:
+  /health:
+    get:
+      tags: [System]
+      summary: Service health
+      security: []
+      responses:
+        '200':
+          description: Healthy
+          content:
+            application/json:
+              example: {status: ok, db: ok}
+        '503':
+          description: Database unavailable
+          content:
+            application/json:
+              example: {status: degraded, db: error}
+  /openapi.yaml:
+    get:
+      tags: [System]
+      summary: OpenAPI document
+      security: []
+      responses:
+        '200':
+          description: OpenAPI 3.0.3 YAML
+          content:
+            application/yaml:
+              schema: {type: string}
+  /swagger:
+    get:
+      tags: [System]
+      summary: Swagger UI
+      security: []
+      responses:
+        '200':
+          description: HTML page loading Swagger UI
+          content:
+            text/html:
+              schema: {type: string}
+  /api/v1/files:
+    post:
+      tags: [Files]
+      summary: Upload a file
+      operationId: uploadFile
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      security:
+        - InternalToken: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [tenant_id, category, visibility, file]
+              properties:
+                tenant_id: {type: string, example: demo-shared, description: Tenant identifier}
+                tenant_identifier: {type: string, nullable: true, example: smoke, description: Optional tenant-specific label}
+                category: {type: string, enum: [image, document, invoice, other], example: image}
+                visibility: {type: string, enum: [public, tenant_private, user_private], example: public}
+                title: {type: string, nullable: true, example: Smoke image}
+                created_by_user_id: {type: string, nullable: true, example: smoke-runner}
+                generate_thumbnails:
+                  type: string
+                  enum: ['true', 'false']
+                  default: 'false'
+                  description: Strict string value; only 'true' generates variants for uploaded images. Non-images ignore it.
+                  example: 'true'
+                file:
+                  type: string
+                  format: binary
+                  description: Exactly one uploaded file; maximum 20 MB by default.
+      responses:
+        '200':
+          description: Existing upload returned for an identical idempotent request
+          headers:
+            Location:
+              description: Logical file resource URL
+              schema: {type: string, example: /api/v1/files/cd0c0af653be021e8b425ba3c6562ce2}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UploadResponse'}
+        '201':
+          description: File uploaded
+          headers:
+            Location:
+              description: Logical file resource URL
+              schema: {type: string, example: /api/v1/files/cd0c0af653be021e8b425ba3c6562ce2}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UploadResponse'}
+        '400': {$ref: '#/components/responses/Problem400'}
+        '401': {$ref: '#/components/responses/Problem401'}
+        '409': {$ref: '#/components/responses/Problem409'}
+        '405': {$ref: '#/components/responses/Problem405'}
+        '413': {$ref: '#/components/responses/Problem413'}
+        '415': {$ref: '#/components/responses/Problem415'}
+        '502': {$ref: '#/components/responses/Problem502'}
+        '500': {$ref: '#/components/responses/Problem500'}
+  /api/v1/files/{id}/url:
+    get:
+      tags: [Files]
+      summary: Resolve a view URL
+      parameters:
+        - $ref: '#/components/parameters/FileId'
+        - {name: variant, in: query, schema: {type: string}, example: w200_h200_fit-cover.webp, description: Previously generated variant descriptor}
+        - {name: width, in: query, schema: {type: integer, minimum: 0}, example: 200}
+        - {name: height, in: query, schema: {type: integer, minimum: 0}, example: 200}
+        - {name: fit, in: query, schema: {type: string, enum: [cover, inside, contain]}, example: cover}
+        - {name: format, in: query, schema: {type: string, enum: [webp, jpeg, png]}, example: webp}
+        - {name: disposition, in: query, schema: {type: string, enum: [inline, attachment]}, example: inline}
+        - {name: expires_in, in: query, schema: {type: integer, minimum: 1}, example: 3600}
+        - {name: force_presign, in: query, schema: {type: string, enum: ['true', 'false']}, example: 'true'}
+      responses:
+        '200':
+          description: Resolved CDN or presigned URL
+          headers:
+            Cache-Control: {description: no-store, schema: {type: string, example: no-store}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UrlResponse'}
+        '400': {$ref: '#/components/responses/Problem400'}
+        '401': {$ref: '#/components/responses/Problem401'}
+        '405': {$ref: '#/components/responses/Problem405'}
+        '404': {$ref: '#/components/responses/Problem404'}
+        '502': {$ref: '#/components/responses/Problem502'}
+        '500': {$ref: '#/components/responses/Problem500'}
+  /api/v1/files/{id}/download-url:
+    get:
+      tags: [Files]
+      summary: Resolve a download URL
+      parameters:
+        - $ref: '#/components/parameters/FileId'
+        - {name: variant, in: query, schema: {type: string}, example: w200_h200_fit-cover.webp}
+        - {name: width, in: query, schema: {type: integer, minimum: 0}, example: 200}
+        - {name: height, in: query, schema: {type: integer, minimum: 0}, example: 200}
+        - {name: fit, in: query, schema: {type: string, enum: [cover, inside, contain]}, example: cover}
+        - {name: format, in: query, schema: {type: string, enum: [webp, jpeg, png]}, example: webp}
+        - {name: disposition, in: query, schema: {type: string, enum: [inline, attachment]}, example: attachment}
+        - {name: expires_in, in: query, schema: {type: integer, minimum: 1}, example: 3600}
+        - {name: force_presign, in: query, schema: {type: string, enum: ['true', 'false']}, example: 'true'}
+      responses:
+        '200':
+          description: Presigned download URL
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UrlResponse'}
+        '400': {$ref: '#/components/responses/Problem400'}
+        '401': {$ref: '#/components/responses/Problem401'}
+        '405': {$ref: '#/components/responses/Problem405'}
+        '404': {$ref: '#/components/responses/Problem404'}
+        '502': {$ref: '#/components/responses/Problem502'}
+        '500': {$ref: '#/components/responses/Problem500'}
+  /api/v1/files/{id}/references:
+    post:
+      tags: [References]
+      summary: Attach an external reference
+      description: Idempotent. Returns 201 when newly created and 200 for an existing unique reference.
+      parameters:
+        - $ref: '#/components/parameters/FileId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tenantId, sourceSystem, entityType, entityId]
+              properties:
+                tenantId: {type: string, example: demo-shared}
+                sourceSystem: {type: string, example: orders}
+                entityType: {type: string, example: order}
+                entityId: {type: string, example: smoke-1}
+            example: {tenantId: demo-shared, sourceSystem: orders, entityType: order, entityId: smoke-1}
+      responses:
+        '201':
+          description: Reference created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Reference'}
+        '200':
+          description: Reference already existed
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Reference'}
+        '400': {$ref: '#/components/responses/Problem400'}
+        '401': {$ref: '#/components/responses/Problem401'}
+        '405': {$ref: '#/components/responses/Problem405'}
+        '404': {$ref: '#/components/responses/Problem404'}
+        '500': {$ref: '#/components/responses/Problem500'}
+    delete:
+      tags: [References]
+      summary: Detach an external reference
+      description: Idempotent; detaching a missing reference returns 204.
+      parameters:
+        - $ref: '#/components/parameters/FileId'
+        - {name: tenant_id, in: query, required: true, schema: {type: string}, example: demo-shared}
+        - {name: source_system, in: query, required: true, schema: {type: string}, example: orders}
+        - {name: entity_type, in: query, required: true, schema: {type: string}, example: order}
+        - {name: entity_id, in: query, required: true, schema: {type: string}, example: smoke-1}
+      responses:
+        '204': {description: Detached or already absent}
+        '400': {$ref: '#/components/responses/Problem400'}
+        '401': {$ref: '#/components/responses/Problem401'}
+        '405': {$ref: '#/components/responses/Problem405'}
+        '404': {$ref: '#/components/responses/Problem404'}
+        '500': {$ref: '#/components/responses/Problem500'}
+  /api/v1/files/{id}:
+    delete:
+      tags: [Files]
+      summary: Delete a file
+      description: Deletes metadata and then attempts best-effort object deletion.
+      parameters:
+        - $ref: '#/components/parameters/FileId'
+      responses:
+        '204': {description: File deleted}
+        '400': {$ref: '#/components/responses/Problem400'}
+        '401': {$ref: '#/components/responses/Problem401'}
+        '405': {$ref: '#/components/responses/Problem405'}
+        '404': {$ref: '#/components/responses/Problem404'}
+        '409': {$ref: '#/components/responses/Problem409'}
+        '502': {$ref: '#/components/responses/Problem502'}
+        '500': {$ref: '#/components/responses/Problem500'}

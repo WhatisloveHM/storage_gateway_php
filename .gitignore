@@ -1,0 +1,9 @@
+vendor/
+.env
+build.log
+var/
+.phpunit.cache/
+.vscode/
+.idea/
+*.pdf
+*.zip
